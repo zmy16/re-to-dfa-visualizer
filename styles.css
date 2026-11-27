@@ -75,6 +75,33 @@
 
 * { box-sizing: border-box; }
 
+/* Peralihan warna tema dan hover. Sengaja pendek dan hanya pada warna, bukan
+   pada ukuran atau posisi, supaya tidak ada elemen yang bergeser setelah paint. */
+.btn,
+.theme-btn,
+.chip,
+.link-btn,
+.editor,
+.input-re {
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+/* Kedatangan halaman: satu gerakan halus saat konten pertama kali tampil,
+   bukan animasi per bagian yang membuat mata menunggu. */
+@keyframes page-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+main,
+.lede,
+.masthead {
+  animation: page-in 280ms ease-out both;
+}
+/* Bagian berikutnya menyusul dengan jeda kecil, supaya urutannya terasa
+   mengalir dari atas ke bawah tanpa animasi bertumpuk. */
+.lede { animation-delay: 40ms; }
+main { animation-delay: 80ms; }
+
 html { -webkit-text-size-adjust: 100%; }
 
 body {
@@ -222,6 +249,44 @@ main { padding-bottom: 72px; }
   border-radius: var(--r-md);
 }
 .input-re::placeholder { color: var(--ink-3); }
+/* Kolom teks memakai cincin fokus yang mengikuti sudut kotaknya. Outline biasa
+   menggambar persegi di luar kotak, sehingga pada kolom selebar ini garisnya
+   tampak sebagai dua garis panjang yang terpisah dari kontrolnya. */
+.input-re:focus,
+.input-re:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+/* Editor ekspresi: teks biasa dipakai engine, eksponen hanya untuk tampilan. */
+.editor {
+  caret-color: var(--accent);
+  cursor: text;
+  min-height: 44px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.editor sup {
+  font-size: 0.7em;
+  line-height: 0;
+  vertical-align: super;
+}
+/* Pangkat yang belum diisi ditandai kotak bergaris putus, seperti placeholder
+   di aplikasi pengolah kata, supaya terlihat ada kotak yang harus diisi. */
+.editor sup:empty {
+  display: inline-block;
+  min-width: 1.1em;
+  min-height: 1em;
+  vertical-align: super;
+  border: 1px dashed var(--ink-3);
+  border-radius: 2px;
+}
+/* Placeholder untuk elemen yang benar-benar kosong. */
+.editor[data-placeholder]:empty::before {
+  content: attr(data-placeholder);
+  color: var(--ink-3);
+}
 
 button { font-family: inherit; font-size: 0.875rem; cursor: pointer; }
 
@@ -248,22 +313,57 @@ button { font-family: inherit; font-size: 0.875rem; cursor: pointer; }
   align-items: center;
   margin-top: 14px;
 }
-.presets .label {
+.presets .label,
+.eq-strip-label {
   font-size: 0.75rem;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--ink-2);
 }
+/* Baris sisip simbol: tombol pendek untuk operator yang sulit diketik. */
+.eq-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 12px;
+}
+.eq-strip .chip { min-width: 40px; text-align: center; }
+/* Tombol tindakan di baris sisip: bentuk chip, tetapi bukan penyisip teks. */
+.eq-strip .chip--action { font-family: inherit; font-size: 0.8125rem; padding-inline: 12px; }
 .chip {
   font-family: var(--mono);
   font-size: 0.8125rem;
-  padding: 5px 10px;
+  /* Batas sentuh 44px berlaku di layar sempit (lihat media query 640px);
+     di desktop chip dibuat lebih ringkas karena ditunjuk dengan tetikus. */
+  min-height: 34px;
+  padding: 6px 10px;
   background: var(--surface);
   border: 1px solid var(--line-2);
   border-radius: var(--r-sm);
   color: var(--ink-2);
+  white-space: nowrap;
 }
 .chip:hover { border-color: var(--accent); color: var(--accent); }
+
+/* Eksponen di dalam teks ekspresi: angka naik, caret tidak ditampilkan. */
+.expr-exp { font-size: 0.78em; color: var(--accent); font-weight: 700; }
+
+/* Petunjuk keluar dari kotak pangkat, muncul hanya saat kursor di dalamnya. */
+.power-hint {
+  margin: 10px 0 0;
+  font-size: 0.8125rem;
+  color: var(--ink-2);
+}
+.power-hint kbd {
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  padding: 1px 5px;
+  border: 1px solid var(--line-2);
+  border-radius: 3px;
+  background: var(--surface);
+  color: var(--ink);
+}
 
 .note {
   margin-top: 14px;
@@ -380,6 +480,9 @@ td.is-active-cell {
 .node-symbol.is-operator { font-size: 20px; line-height: 1; }
 .node-pos { font-family: var(--mono); font-size: 10px; font-weight: 650; fill: var(--accent); }
 .node-anno { font-family: var(--mono); font-size: 10.5px; fill: var(--ink-2); }
+/* Eksponen pangkat: angka diletakkan di atas garis seperti notasi matematika. */
+.node-concept { font-family: var(--mono); font-size: 11px; font-weight: 700; fill: var(--accent); }
+.node-concept-ref { font-family: var(--mono); font-size: 9px; fill: var(--ink-2); opacity: .8; }
 .edge { stroke: var(--line-2); stroke-width: 1.25; fill: none; }
 .edge-label { font-family: var(--mono); font-size: 11px; fill: var(--ink); }
 .edge-label-bg { fill: var(--canvas); stroke: var(--line-2); }
@@ -504,6 +607,13 @@ td.is-position-match { color: var(--accent); font-weight: 650; }
 }
 
 /* ---------- Responsif ---------- */
+/* Tablet: 641-859px. Baris form masih cukup untuk satu baris, tetapi tombol
+   dibuat setinggi batas sentuh karena banyak tablet disentuh, bukan diklik. */
+@media (min-width: 641px) and (max-width: 859px) {
+  .btn { min-height: 44px; }
+  .theme-btn { width: 44px; height: 44px; }
+  .chip { min-height: 40px; }
+}
 @media (min-width: 860px) {
   .method { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 32px; }
 }
@@ -518,10 +628,9 @@ td.is-position-match { color: var(--accent); font-weight: 650; }
   .masthead-actions { margin-left: auto; }
   .btn { min-height: 44px; }
   .theme-btn { width: 44px; height: 44px; }
-  /* Chip preset dirapatkan. Tingginya tetap 30px (ketepatan sentuh dijaga
-     jarak antar chip), yang dikurangi padding dan jarak vertikalnya supaya
-     sembilan chip tidak memakan tinggi berlebihan di layar sempit. */
-  .chip { min-height: 30px; padding: 4px 8px; font-size: 0.75rem; }
+  /* Chip preset dirapatkan secara horizontal, tetapi tingginya tetap 44px agar
+     memenuhi batas sentuh di layar sempit. */
+  .chip { min-height: 44px; padding: 6px 8px; font-size: 0.75rem; }
   .presets { gap: 6px; margin-top: 10px; }
   .link-btn { min-height: 40px; min-width: 40px; padding: 2px 10px; }
   .input-re { min-height: 44px; font-size: 16px; } /* 16px mencegah zoom otomatis di iOS */

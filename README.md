@@ -35,13 +35,18 @@ npm run build     # menyalin berkas aplikasi ke public/ untuk deploy
 | `a`, `b`, `0`, `1` | simbol alfabet, satu karakter |
 | `r1\|r2` | pilihan (alternasi) |
 | `r1r2` | konkatenasi |
-| `r*` | Kleene star |
+| `r*` | Kleene star: nol atau lebih |
+| `r+` | satu atau lebih |
+| `r?` | nol atau satu (opsional) |
+| `r^n` | pangkat: `r` diulang tepat `n` kali |
+| `r^{n,m}`, `r^{n,}` | `r` diulang `n` sampai `m` kali, atau `n` kali atau lebih |
+| `r^0` | string kosong |
 | `(r)` | pengelompokan |
 | `r1•r2`, `r1.r2` | konkatenasi eksplisit (sama dengan `r1r2`) |
 | `E` | string kosong (epsilon) |
 | `\x` | karakter `x` sebagai simbol literal |
 
-Karena `E` dipakai untuk string kosong, huruf E biasa ditulis `\E`. Karakter `#` dan `•` juga perlu di-escape bila ingin dipakai sebagai simbol.
+Karena `E` dipakai untuk string kosong, huruf E biasa ditulis `\E`. Karakter `#`, `•`, `^`, `*`, `+`, dan `?` juga perlu di-escape bila ingin dipakai sebagai simbol.
 
 Contoh:
 
@@ -49,6 +54,11 @@ Contoh:
 | :--- | :--- | :--- |
 | `a` | `a` | `` (kosong), `aa` |
 | `a*` | ``, `a`, `aaa` | `b` |
+| `a^3` | `aaa` | `a`, `aaaa` |
+| `a^{2,3}` | `aa`, `aaa` | `a`, `aaaa` |
+| `a^0` | `` | `a` |
+| `a?` | ``, `a` | `aa` |
+| `a+` | `a`, `aaa` | `` |
 | `a\|b` | `a`, `b` | `ab` |
 | `(a\|b)*abb` | `abb`, `aabb`, `babb` | `aba`, `ab` |
 | `E` | `` | `a` |
@@ -81,7 +91,7 @@ Logika konversi sengaja dipisahkan dari tampilan dan tidak menyentuh DOM, sehing
 
 1. Ekspresi divalidasi, lalu konkatenasi eksplisit disisipkan pada pasangan operand berurutan.
 2. Ekspresi diaugmentasi menjadi `(r)•#`; penanda `#` menutup pohon dan menandai state penerima.
-3. Parser *recursive descent* membangun AST dengan prioritas `*` > konkatenasi > `|`.
+3. Parser *recursive descent* membangun AST dengan prioritas `*` > konkatenasi > `|`. Pangkat `^` dijabarkan menjadi node cat, or, star, dan daun epsilon saat diurai.
 4. Setiap node diisi `nullable`, `firstpos`, dan `lastpos` secara *bottom-up*.
 5. `followpos` dihitung dari dua aturan saja: node konkatenasi dan node Kleene star.
 6. DFA dibangun dari `firstpos(root)`; state yang memuat posisi `#` bersifat menerima.
@@ -89,12 +99,13 @@ Logika konversi sengaja dipisahkan dari tampilan dan tidak menyentuh DOM, sehing
 
 ## Pengujian
 
-65 uji berjalan dengan `node:test`, tanpa kerangka uji tambahan:
+91 uji berjalan dengan `node:test`, tanpa kerangka uji tambahan:
 
 - **Ekuivalensi** — hasil DFA dibandingkan dengan pencocokan regex langsung untuk semua string hingga panjang empat.
 - **Minimalitas** — setiap pasangan state pada DFA minimum dibuktikan bisa dibedakan oleh suatu string; jika tidak, hasilnya belum minimum.
 - **Escape dan epsilon** — `\*`, `\#`, `\(`, `\.`, `\E`, dan `E`.
 - **Kasus batas** — alfabet kosong, alfabet besar, ekspresi yang menolak segalanya, simbol di luar alfabet, pesan kesalahan.
+- **Pangkat dan pengulangan** — `a^2`, `a^0`, `a^*`, `a^+`, `a^{2,4}`, `a?`, `a+`, `a*`, pangkat pada grup, rantai bersarang, dan pangkat yang tidak lengkap.
 
 ## Deploy
 
