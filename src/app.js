@@ -1,5 +1,5 @@
 // Lapisan tampilan: memakai satu hasil konversi dari engine untuk semua visualisasi.
-import { convert, simulate, EPSILON } from './engine.js';
+import { convert, simulate, EPSILON, validate } from './engine.js';
 import { buildDiagramSvg } from './diagram.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -9,8 +9,11 @@ const el = (id) => document.getElementById(id);
 const dom = {
   form: el('re-form'),
   input: el('re-input'),
+  power: el('re-power'),
   clear: el('re-clear'),
   status: el('re-status'),
+  live: el('re-live'),
+  powerHint: el('re-power-hint'),
   augmented: el('re-augmented'),
   astCanvas: el('ast-canvas'),
   followposTable: el('followpos-table'),
@@ -24,6 +27,7 @@ const dom = {
   simOutput: el('sim-output'),
   themeToggle: el('theme-toggle'),
   presets: document.querySelectorAll('[data-preset]'),
+  eqChips: document.querySelectorAll('[data-eq]'),
 };
 
 let result = null;
@@ -166,10 +170,12 @@ function renderAst(node) {
   const py = (n) => PAD_Y + boxes.get(n).depth * (NODE_H + GAP_Y);
 
   // Sisi pohon digambar lebih dahulu agar berada di belakang kotak.
+  // Tinggi kotak boleh berbeda: node berpenanda pangkat lebih tinggi satu baris.
+  const boxHeight = (n) => (n.concept ? NODE_H + 20 : NODE_H);
   for (const n of nodes) {
     for (const child of n.children) {
       const x1 = px(n);
-      const y1 = py(n) + NODE_H;
+      const y1 = py(n) + boxHeight(n);
       const x2 = px(child);
       const y2 = py(child);
       root.appendChild(svg('line', { x1, y1, x2, y2, class: 'edge' }));
@@ -178,7 +184,10 @@ function renderAst(node) {
 
   for (const n of nodes) {
     const isLeaf = n.type === 'leaf';
-    const lines = [`N: ${n.nullable ? 'True' : 'False'}`, `F${setSet(n.firstpos)}`, `L${setSet(n.lastpos)}`];
+    const annotations = [`N: ${n.nullable ? 'True' : 'False'}`, `F${setSet(n.firstpos)}`, `L${setSet(n.lastpos)}`];
+    const lines = annotations;
+    // Node hasil jabaran "^" lebih tinggi satu baris untuk menampung eksponennya.
+    const conceptLine = n.concept ?? null;
 
     // Operator tetap memakai simbol, bukan kata, dengan ukuran lebih besar agar terbaca.
     const symbolLabel = n.value;
@@ -189,7 +198,7 @@ function renderAst(node) {
       ...lines.map((line) => textWidth(line, 10.5) + 16),      leafWidth,
     );
     const w = Math.ceil(widthNeeded);
-    const h = NODE_H;
+    const h = boxHeight(n);
     const x = px(n) - w / 2;
     const y = py(n);
 
@@ -214,9 +223,26 @@ function renderAst(node) {
       }, supLabel));
     }
 
+    // Eksponen digambar di atas garis, bukan sebagai teks "^2" di samping simbol,
+    // supaya notasi pangkat terbaca seperti di buku: angka naik, tanpa tanda caret.
+    if (conceptLine) {
+      const exponent = svg('text', {
+        x: centerX + 12, y: y + 16, 'text-anchor': 'start', class: 'node-concept',
+      });
+      exponent.appendChild(svg('tspan', {}, conceptLine));
+      group.appendChild(exponent);
+      if (n.groupText && n.grouped) {
+        group.appendChild(svg('text', {
+          x: centerX, y: y + h - 6, 'text-anchor': 'middle', class: 'node-concept-ref',
+        }, `dari (${n.groupText})`));
+      }
+    }
+
+    const annoTop = conceptLine ? y + 38 : y + 46;
+    const annoStep = conceptLine ? 13 : 14;
     lines.forEach((line, index) => {
       group.appendChild(svg('text', {
-        x: centerX, y: y + 46 + index * 14, 'text-anchor': 'middle', class: 'node-anno',
+        x: centerX, y: annoTop + index * annoStep, 'text-anchor': 'middle', class: 'node-anno',
       }, line));
     });
 
@@ -577,6 +603,7 @@ function clearResults() {
   resetUiState();
   dom.augmented.hidden = true;
   dom.positionNote.hidden = true;
+  dom.live.hidden = true;
   dom.dfaView.hidden = true;
   dom.dfaViewCount.textContent = '';
   renderAst(null);
@@ -584,6 +611,57 @@ function clearResults() {
   renderDfaTables(null);
   renderDfaDiagram(null);
   renderSimulator();
+}
+
+// Mengubah teks ekspresi menjadi elemen dengan eksponen sungguhan: akhiran "^2"
+// ditampilkan sebagai angka kecil di atas garis. Ditulis sebagai pemecah teks
+// sederhana karena kita hanya perlu satu hal: caret tidak muncul di layar.
+function expressionNode(text) {
+  const host = document.createElement('span');
+  host.className = 'expr';
+  let buffer = '';
+
+  const flush = () => {
+    if (buffer === '') return;
+    host.appendChild(document.createTextNode(buffer));
+    buffer = '';
+  };
+
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch !== '^') {
+      buffer += ch;
+      continue;
+    }
+    // Kumpulkan akhiran setelah "^": *, +, angka, atau {...}.
+    let j = i + 1;
+    let tail = '';
+    if (text[j] === '*' || text[j] === '+') {
+      tail = text[j];
+      j += 1;
+    } else if (text[j] === '{') {
+      const close = text.indexOf('}', j);
+      if (close !== -1) {
+        tail = text.slice(j + 1, close);
+        j = close + 1;
+      }
+    } else {
+      while (j < text.length && text[j] >= '0' && text[j] <= '9') j += 1;
+      tail = text.slice(i + 1, j);
+    }
+    if (tail === '') {
+      buffer += ch;
+      continue;
+    }
+    flush();
+    const sup = document.createElement('sup');
+    sup.className = 'expr-exp';
+    sup.textContent = tail;
+    host.appendChild(sup);
+    i = j - 1;
+  }
+  flush();
+  return host;
 }
 
 function runConversion(rawInput) {
@@ -604,7 +682,7 @@ function runConversion(rawInput) {
   dom.augmented.replaceChildren();
   const label = document.createTextNode('Bentuk augmented: ');
   const code = document.createElement('code');
-  code.textContent = result.augmented;
+  code.appendChild(expressionNode(result.augmented));
   dom.augmented.append(label, code);
 
   dom.dfaView.hidden = false;
@@ -644,6 +722,291 @@ function initTheme() {
   });
 }
 
+/* ---------------- editor ekspresi ---------------- */
+
+// Editor menampilkan eksponen naik seperti di Word, tetapi engine tetap menerima
+// teks biasa. Konversinya: elemen <sup>x</sup> dibaca sebagai "^x".
+const isSuppable = (value) => /^[0-9*+]$|^\d+,\d*$/.test(value);
+
+// Membaca isi editor menjadi teks ekspresi untuk engine.
+function readEditor() {
+  let text = '';
+  const walk = (node) => {
+    for (const child of node.childNodes) {
+      if (child.nodeType === Node.TEXT_NODE) {
+        text += child.nodeValue.replace(/\u00a0/g, ' ');
+      } else if (child.nodeName === 'SUP') {
+        // Eksponen kosong (baru dibuat, belum diisi) tidak menghasilkan apa pun,
+        // supaya tidak menjadi "^" yang membuat parser gagal.
+        const inner = child.textContent.trim();
+        if (inner === '') continue;
+        // Eksponen yang tidak sah (misalnya berisi huruf) dikembalikan sebagai
+        // teks biasa supaya tidak diam-diam berubah arti.
+        text += isSuppable(inner) ? `^${inner}` : inner;
+      } else if (child.nodeName === 'BR') {
+        // Enter tidak menghasilkan baris baru; diabaikan saja.
+      } else {
+        walk(child);
+      }
+    }
+  };
+  walk(dom.input);
+  return text;
+}
+
+// Menulis teks ekspresi ke editor, mengubah akhiran pangkat menjadi eksponen.
+function writeEditor(text) {
+  dom.input.replaceChildren();
+  const nodes = [];
+  const cursor = document.createTextNode('');
+  const plain = (chunk) => {
+    if (chunk === '') return;
+    const node = document.createTextNode(chunk);
+    dom.input.appendChild(node);
+    nodes.push(node);
+  };
+
+  let buffer = '';
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch !== '^') {
+      buffer += ch;
+      continue;
+    }
+
+    // Akhiran yang boleh tampil sebagai eksponen: *, +, angka, atau {n,m}.
+    let tail = '';
+    let next = i + 1;
+    if (text[next] === '*' || text[next] === '+') {
+      tail = text[next];
+      next += 1;
+    } else if (text[next] === '{') {
+      const close = text.indexOf('}', next);
+      if (close !== -1) {
+        const body = text.slice(next + 1, close);
+        if (/^\d+(,\d*)?$/.test(body)) {
+          tail = body;
+          next = close + 1;
+        }
+      }
+    } else {
+      while (next < text.length && /[0-9]/.test(text[next])) next += 1;
+      tail = text.slice(i + 1, next);
+    }
+
+    if (tail === '' || !isSuppable(tail)) {
+      buffer += ch;
+      continue;
+    }
+    plain(buffer);
+    const sup = document.createElement('sup');
+    sup.textContent = tail;
+    dom.input.appendChild(sup);
+    nodes.push(sup);
+    buffer = '';
+    i = next - 1;
+  }
+  plain(buffer);
+
+  nodes.push(cursor);
+  dom.input.appendChild(cursor);
+  return { cursor };
+}
+
+function setEditorText(text) {
+  // Saat kosong, editor dibiarkan benar-benar kosong supaya placeholder tampil.
+  if (text === '') {
+    dom.input.replaceChildren();
+    return;
+  }
+  const { cursor } = writeEditor(text);
+  placeCaretAt(cursor, 0);
+}
+
+function placeCaretAt(node, offset) {
+  const range = document.createRange();
+  range.setStart(node, offset);
+  range.collapse(true);
+  const selection = window.getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
+// Sisipkan potongan teks di posisi kursor. Dipakai tombol sisip simbol.
+function insertAtCaret(text) {
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0 || !dom.input.contains(selection.anchorNode)) {
+    dom.input.appendChild(document.createTextNode(text));
+    return;
+  }
+  const range = selection.getRangeAt(0);
+  range.deleteContents();
+  const node = document.createTextNode(text);
+  range.insertNode(node);
+  const after = document.createRange();
+  after.setStartAfter(node);
+  after.collapse(true);
+  selection.removeAllRanges();
+  selection.addRange(after);
+}
+
+// Mengubah aksara yang terpilih menjadi eksponen. Dipakai tombol Pangkat.
+// Elemen pangkat tempat kursor berada sekarang, atau null bila kursor di luar.
+function caretSup() {
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0) return null;
+  let node = selection.anchorNode;
+  while (node && node !== dom.input) {
+    if (node.nodeName === 'SUP') return node;
+    node = node.parentNode;
+  }
+  return null;
+}
+
+// Meletakkan kursor tepat setelah sebuah node di dalam editor.
+function placeCaretAfter(node) {
+  const range = document.createRange();
+  range.setStartAfter(node);
+  range.collapse(true);
+  const selection = window.getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
+function makeSelectionExponent() {
+  const selection = window.getSelection();
+  dom.input.focus({ preventScroll: true });
+
+  // Pangkat hanya sekali. Pangkat di dalam pangkat tidak bermakna di notasi ini,
+  // jadi ditolak sebelum sempat terbentuk.
+  const inside = caretSup();
+  if (inside) {
+    showError('Pangkat tidak bisa dipangkatkan lagi. Selesaikan dulu isi kotak pangkat, lalu tekan panah kanan untuk keluar.');
+    return;
+  }
+
+  const hasSelection = selection && selection.rangeCount > 0 && !selection.isCollapsed
+    && dom.input.contains(selection.anchorNode);
+
+  if (!hasSelection) {
+    // Tanpa pilihan: buat kotak pangkat kosong di posisi kursor, lalu taruh
+    // kursor di dalamnya supaya pengguna tinggal mengetik angkanya.
+    const sup = document.createElement('sup');
+    sup.appendChild(document.createTextNode(''));
+    if (selection && selection.rangeCount > 0) {
+      const range = selection.getRangeAt(0);
+      range.deleteContents();
+      range.insertNode(sup);
+    } else {
+      dom.input.appendChild(sup);
+    }
+    placeCaretAt(sup.firstChild, 0);
+    return;
+  }
+
+  const range = selection.getRangeAt(0);
+  const text = range.toString();
+  // Isi pilihan dipindahkan ke dalam pangkat; itu satu-satunya jalan supaya
+  // "a2" berubah jadi "a" berpangkat 2 tanpa mengetik ulang.
+  if (text.trim() === '' || !isSuppable(text.trim())) {
+    showError(`Hanya angka, *, +, atau bentuk seperti 2,4 yang bisa dijadikan pangkat. Pilihan sekarang: "${text}".`);
+    return;
+  }
+  range.deleteContents();
+  const sup = document.createElement('sup');
+  sup.textContent = text.trim();
+  range.insertNode(sup);
+  placeCaretAt(sup.firstChild, sup.textContent.length);
+}
+
+// Validasi langsung selama mengetik. Hasil dibaca sebelum DFA dibangun, jadi
+// pengguna melihat kesalahan sintaks tanpa harus menekan Konversi.
+function refreshValidation() {
+  const problem = validate(readEditor());
+  if (!problem) {
+    dom.live.hidden = true;
+    return;
+  }
+  dom.live.hidden = false;
+  dom.live.textContent = problem.message;
+}
+
+// Petunjuk keluar hanya muncul saat kursor benar-benar di dalam kotak pangkat.
+function refreshPowerHint() {
+  dom.powerHint.hidden = caretSup() === null;
+}
+
+// Enter tidak berarti apa-apa di sini; jangan sampai menambah baris baru.
+dom.input.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    dom.form.requestSubmit();
+    return;
+  }
+
+  const sup = caretSup();
+  if (!sup) return;
+
+  const isTyping = event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey;
+  const moves = event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'Escape';
+  if (!isTyping && !moves) return;
+
+  // Di dalam kotak pangkat hanya angka dan koma yang tinggal di situ. Karakter
+  // lain dan panah kanan/kiri memindahkan kursor keluar, lalu teksnya disisipkan
+  // sendiri supaya tidak pernah masuk ke pangkat.
+  if (isTyping && /[0-9,]/.test(event.key)) return;
+  event.preventDefault();
+  placeCaretAfter(sup);
+  if (isTyping) insertAtCaret(event.key);
+  refreshPowerHint();
+});
+
+// Kotak pangkat yang kosong dihapus dengan Backspace biasa, bukan dibiarkan
+// sebagai kotak putus-putus yang tidak bisa dihilangkan.
+dom.input.addEventListener('keydown', (event) => {
+  if (event.key !== 'Backspace') return;
+  const sup = caretSup();
+  if (!sup || sup.textContent !== '') return;
+  const selection = window.getSelection();
+  if (selection.rangeCount > 0 && !selection.isCollapsed) return;
+  const range = document.createRange();
+  range.setStartBefore(sup);
+  range.collapse(true);
+  sup.remove();
+  selection.removeAllRanges();
+  selection.addRange(range);
+  event.preventDefault();
+});
+
+// Tempel selalu masuk sebagai teks, bukan HTML, lalu diubah menjadi eksponen.
+dom.input.addEventListener('paste', (event) => {
+  event.preventDefault();
+  const text = (event.clipboardData ?? window.clipboardData).getData('text');
+  insertAtCaret(text);
+  const plain = readEditor();
+  setEditorText(plain);
+});
+
+dom.input.addEventListener('input', () => {
+  refreshValidation();
+  refreshPowerHint();
+});
+
+// Kursor bisa keluar dari kotak tanpa mengetik apa pun (panah, klik). Petunjuk
+// mengikuti posisi kursor, jadi dipasang pada perubahan seleksi.
+document.addEventListener('selectionchange', () => {
+  const selection = window.getSelection();
+  if (selection && selection.anchorNode && dom.input.contains(selection.anchorNode)) {
+    refreshPowerHint();
+  }
+});
+
+dom.power.addEventListener('click', () => {
+  makeSelectionExponent();
+  refreshValidation();
+  refreshPowerHint();
+});
+
 /* ---------------- pemasangan ---------------- */
 
 function init() {
@@ -659,11 +1022,11 @@ function init() {
 
   dom.form.addEventListener('submit', (event) => {
     event.preventDefault();
-    runConversion(dom.input.value);
+    runConversion(readEditor());
   });
 
   dom.clear.addEventListener('click', () => {
-    dom.input.value = '';
+    setEditorText('');
     dom.simInput.value = '';
     result = null;
     clearResults();
@@ -675,8 +1038,22 @@ function init() {
   // Konversi, dan fokus tidak dipindahkan supaya halaman tidak menggulir ke bawah.
   for (const chip of dom.presets) {
     chip.addEventListener('click', () => {
-      dom.input.value = chip.dataset.preset;
+      setEditorText(chip.dataset.preset);
       dom.input.focus({ preventScroll: true });
+      refreshValidation();
+    });
+  }
+
+  // Tombol sisip menempatkan simbol di kursor tanpa menghapus pilihan yang sudah ada.
+  for (const chip of dom.eqChips) {
+    chip.addEventListener('click', () => {
+      dom.input.focus({ preventScroll: true });
+      // Sisip ke posisi kursor. Kalau kursor masuk kotak pangkat, API browser
+      // memanggil di sana karena blok pangkat dianggap teks; pindahkan dulu.
+      const sup = caretSup();
+      if (sup) placeCaretAfter(sup);
+      insertAtCaret(chip.dataset.eq);
+      refreshValidation();
     });
   }
 

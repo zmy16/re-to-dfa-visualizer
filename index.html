@@ -38,6 +38,26 @@
 <link rel="icon" href="icon-16.png" sizes="16x16" type="image/png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="stylesheet" href="styles.css">
+
+<!--
+  Tema dipasang sebelum cat pertama. Tanpa ini, halaman selalu mulai terang
+  lalu berkedip ke gelap ketika modul JS selesai dimuat. Skrip ini inline dan
+  diletakkan sebelum body agar warna latar sudah benar sejak frame pertama.
+  Isinya sengaja sama dengan initTheme() di src/app.js; yang di sana hanya
+  menyinkronkan tombol dan menyimpan pilihan baru.
+-->
+<script>
+  (function () {
+    try {
+      var saved = localStorage.getItem('re-to-dfa-theme');
+      var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      document.documentElement.dataset.theme = saved || (prefersDark ? 'dark' : 'light');
+    } catch (error) {
+      // localStorage bisa diblokir (mode privat); tema terang adalah cadangan aman.
+      document.documentElement.dataset.theme = 'light';
+    }
+  })();
+</script>
 </head>
 <body>
 
@@ -68,19 +88,32 @@
       <div class="module-head">
         <span class="step-no">LANGKAH 1</span>
         <h2>Ekspresi dan preprocessing</h2>
-        <span class="hint">Alfabet bebas: huruf, angka, atau simbol tunggal. Operator: <code>|</code> (atau), <code>*</code> (Kleene star), tanda kurung, dan <code>E</code> untuk string kosong. Tulis <code>\</code> di depan karakter bila ingin memakainya sebagai simbol literal.</span>
+        <span class="hint">Alfabet bebas: huruf, angka, atau simbol tunggal. Operator: <code>|</code> (atau), <code>*</code> (nol atau lebih), <code>+</code> (satu atau lebih), <code>?</code> (nol atau satu), pangkat lewat tombol <strong>Pangkat</strong> (pilih aksara lalu tekan, angkanya naik sendiri), tanda kurung, dan <code>E</code> untuk string kosong. Tulis <code>\</code> di depan karakter bila ingin memakainya sebagai simbol literal.</span>
       </div>
 
       <form id="re-form">
         <div class="field-row">
           <label class="visually-hidden" for="re-input">Ekspresi reguler</label>
-          <input id="re-input" class="input-re" type="text" name="re" autocomplete="off" spellcheck="false"
-                 placeholder="contoh: (a|b)*abb" aria-describedby="re-status">
+          <!-- div, bukan input: eksponen perlu tampil naik seperti di Word atau
+               aplikasi matematika, dan input teks tidak bisa memuat elemen sup. -->
+          <div id="re-input" class="input-re editor" contenteditable="true" role="textbox"
+               aria-multiline="false" aria-describedby="re-status" spellcheck="false"
+               data-placeholder="contoh: (a|b)*abb"></div>
           <button type="submit" class="btn btn--primary">Konversi</button>
           <button type="button" id="re-clear" class="btn btn--quiet">Bersihkan</button>
         </div>
       </form>
 
+      <div class="eq-strip" role="group" aria-label="Sisipkan simbol">
+        <span class="eq-strip-label">Sisip:</span>
+        <button type="button" id="re-power" class="chip chip--action" title="Buat kotak pangkat di posisi kursor, atau naikkan aksara terpilih. Keluar dari kotak: panah kanan, Esc, atau ketik non-angka">Pangkat</button>
+        <button type="button" class="chip" data-eq="*" title="Nol atau lebih">*</button>
+        <button type="button" class="chip" data-eq="+" title="Satu atau lebih">+</button>
+        <button type="button" class="chip" data-eq="?" title="Nol atau satu, opsional">?</button>
+        <button type="button" class="chip" data-eq="•" title="Konkatenasi eksplisit">•</button>
+        <button type="button" class="chip" data-eq="E" title="String kosong">E</button>
+        <button type="button" class="chip" data-eq="|" title="Alternasi">|</button>
+      </div>
       <div class="presets" role="group" aria-label="Preset ekspresi">
         <span class="label">Preset</span>
         <button type="button" class="chip" data-preset="a">a</button>
@@ -90,11 +123,18 @@
         <button type="button" class="chip" data-preset="(a|b)*abb">(a|b)*abb</button>
         <button type="button" class="chip" data-preset="(0|1)*101">(0|1)*101</button>
         <button type="button" class="chip" data-preset="a(b|c)*d">a(b|c)*d</button>
+        <button type="button" class="chip" data-preset="a^3">a^3</button>
+        <button type="button" class="chip" data-preset="(ab)^{2,3}">(ab)^{2,3}</button>
         <button type="button" class="chip" data-preset="a*b*">a*b*</button>
         <button type="button" class="chip" data-preset="E">E</button>
       </div>
 
       <div id="re-status" class="note" hidden role="status" aria-live="polite"></div>
+      <p id="re-live" class="note note--error" hidden role="status" aria-live="polite"></p>
+      <p id="re-power-hint" class="power-hint" hidden aria-live="polite">
+        Kursor ada di dalam kotak pangkat. Keluar lalu lanjut menulis angka biasa:
+        <kbd>&rarr;</kbd> atau <kbd>Esc</kbd>, atau langsung ketik huruf/operator.
+      </p>
       <p id="re-augmented" class="augmented" hidden></p>
     </div>
   </section>
@@ -196,6 +236,9 @@
 
           <dt>nullable, firstpos, lastpos</dt>
           <dd>Daun: <code>nullable = false</code>, <code>firstpos = lastpos = {i}</code>. Or menggabungkan kedua anak. Cat memakai anak kanan hanya bila anak kiri nullable, dan sebaliknya untuk lastpos. Star selalu nullable dan mewarisi himpunan anaknya.</dd>
+
+          <dt>Pangkat dan pengulangan</dt>
+          <dd><code>r*</code> nol atau lebih, <code>r+</code> satu atau lebih, <code>r?</code> nol atau satu. Ketiganya juga diterima dengan caret: <code>r^*</code>, <code>r^+</code>, <code>r^?</code>. <code>r^n</code> menyingkat <code>r</code> yang dikonkatenasi tepat <code>n</code> kali, <code>r^0</code> menjadi string kosong, dan <code>r^{n,m}</code> menjabarkan pilihan kosong bertingkat. <code>+</code> dan <code>?</code> punya node sendiri; bentuk lain dijabarkan menjadi node cat, or, star, dan daun epsilon sebelum anotasi dihitung.</dd>
 
           <dt>followpos</dt>
           <dd>Pada node cat, setiap posisi di <code>lastpos</code> anak kiri menerima seluruh <code>firstpos</code> anak kanan. Pada node star, setiap posisi di <code>lastpos</code> badan menerima seluruh <code>firstpos</code> badan. Tidak ada aturan lain.</dd>
